@@ -24,3 +24,8 @@ nav button.active { color: #0e7c86; font-weight: 700; border-top: 3px solid #0e7
 .strip div { flex: 0 0 64px; text-align: center; font-size: 11px; color: #6b7f83; }
 .strip img { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; display: block; }
 .empty { text-align: center; color: #6b7f83; padding: 30px 10px; }
+
+.tripcard { border-left: 5px solid #0e7c86; }
+.row { display: flex; gap: 8px; }
+.row .btn { margin-top: 10px; }
+.tag { display: inline-block; background: #e3f1f2; color: #0e7c86; border-radius: 8px; padding: 2px 8px; font-size: 12px; margin-top: 6px; }
