@@ -2,24 +2,236 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0e7c86">
 <link rel="manifest" href="manifest.json">
-<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
 <title>Trip Organizer</title>
-<link rel="stylesheet" href="style.css">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Roboto,'Segoe UI',sans-serif;background:#f4f7f8;color:#1d2b2e;padding-bottom:80px}
+header{background:#0e7c86;color:#fff;padding:22px 18px 18px}
+h1{font-size:22px}header p{font-size:14px;margin-top:2px}
+main{padding:16px}
+nav{position:fixed;bottom:0;left:0;right:0;display:flex;background:#fff;border-top:1px solid #dde5e7}
+nav button{flex:1;padding:16px;border:0;background:none;font-size:15px}
+.card{background:#fff;border:1px solid #dde5e7;border-radius:14px;padding:14px;margin-top:12px}
+.meta{font-size:13px;color:#5d7276;margin-top:4px}
+.btn{display:block;width:100%;padding:14px;border:0;border-radius:12px;background:#0e7c86;color:#fff;font-size:16px;margin-top:10px}
+.light{background:#e3f1f2;color:#0e7c86}.danger{background:#fdeaea;color:#b3261e}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+.grid div{position:relative}
+img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+.grid button{position:absolute;top:4px;right:4px;width:26px;height:26px;border:0;border-radius:50%;background:#000a;color:#fff}
+.caption{white-space:pre-wrap;font-size:14px;background:#f4f7f8;border-radius:8px;padding:10px;margin-top:8px}
+</style>
 </head>
 <body>
-<header>
-  <h1 id="title">Trip Organizer</h1>
-  <p id="subtitle">My trips</p>
-</header>
+<header><h1 id="title">Trip Organizer</h1><p id="sub">My trips</p></header>
 <main id="app"></main>
-<nav>
-  <button id="navTrip" class="active">Trips</button>
-  <button id="navReels">Reels</button>
-</nav>
-<input type="file" id="photoInput" accept="image/*" multiple hidden>
-<script src="app.js"></script>
+<nav><button id="navTrips">Trips</button><button id="navReels">Reels</button></nav>
+<input type="file" id="pick" accept="image/*" multiple hidden>
+<script>
+let db, busy = false;
+const $ = id => document.getElementById(id);
+const app = $('app');
+const open = () => new Promise((ok, no) => {
+  const r = indexedDB.open('tripOrganizer', 2);
+  r.onupgradeneeded = () => {
+    const d = r.result, has = n => d.objectStoreNames.contains(n), o = { keyPath: 'id', autoIncrement: true };
+    if (!has('trips')) d.createObjectStore('trips', o);
+    if (!has('stops')) d.createObjectStore('stops', o);
+    if (!has('photos')) d.createObjectStore('photos', o).createIndex('stopId', 'stopId');
+  };
+  r.onsuccess = () => { db = r.result; ok(); };
+  r.onerror = () => no(r.error);
+});
+const tx = (store, mode, fn) => new Promise((ok, no) => {
+  const t = db.transaction(store, mode), r = fn(t.objectStore(store));
+  t.oncomplete = () => ok(r.result);
+  t.onerror = t.onabort = () => no(t.error);
+});
+const all = s => tx(s, 'readonly', x => x.getAll());
+const put = (s, v) => tx(s, 'readwrite', x => x.put(v));
+const del = (s, id) => tx(s, 'readwrite', x => x.delete(id));
+const photosOf = id => tx('photos', 'readonly', x => x.index('stopId').getAll(id));
+const stopsOf = async id => (await all('stops')).filter(s => s.tripId === id);
+const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+const src = p => URL.createObjectURL(p.blob);
+const pick15 = a => { const n = Math.min(a.length, 15); return Array.from({ length: n }, (_, i) => a[Math.floor(i * a.length / n)]); };
+
+function screen(title, sub, html) {
+  $('title').textContent = title;
+  $('sub').textContent = sub;
+  app.innerHTML = html;
+}
+const on = (sel, fn) => app.querySelectorAll(sel).forEach(e => e.onclick = () => busy || fn(e));
+
+async function removeStop(id) {
+  for (const p of await photosOf(id)) await del('photos', p.id);
+  await del('stops', id);
+}
+
+async function showTrips() {
+  let h = '<button class="btn" id="new">+ New trip</button>';
+  for (const t of await all('trips'))
+    h += `<div class="card" data-id="${t.id}"><h3>${esc(t.name)}</h3><div class="meta">${(await stopsOf(t.id)).length} stops</div></div>`;
+  screen('Trip Organizer', 'My trips', h);
+  on('#new', async () => {
+    const name = (prompt('Trip name, for example Sri Lanka') || '').trim();
+    if (name) showTrip(await put('trips', { name, createdAt: Date.now() }));
+  });
+  on('.card', e => showTrip(+e.dataset.id));
+}
+
+async function showTrip(id) {
+  const t = (await all('trips')).find(x => x.id === id), stops = await stopsOf(id);
+  let h = '<button class="btn light" id="back">Back to all trips</button><button class="btn" id="add">+ Add stop (use my location)</button><p class="meta" id="msg"></p>';
+  for (const s of stops)
+    h += `<div class="card" data-id="${s.id}"><h3>${esc(s.name)}</h3><div class="meta">Day ${s.day}, ${(await photosOf(s.id)).length} photos</div></div>`;
+  h += '<button class="btn light" id="ren">Rename trip</button><button class="btn danger" id="del">Delete trip</button>';
+  screen(t.name, 'Stops in this trip', h);
+  on('#back', showTrips);
+  on('#add', () => addStop(id, stops));
+  on('.card', e => showStop(+e.dataset.id));
+  on('#ren', async () => {
+    const name = (prompt('Trip name', t.name) || '').trim();
+    if (name) { await put('trips', { ...t, name }); showTrip(id); }
+  });
+  on('#del', async () => {
+    if (!confirm('Delete this trip and all its photos?')) return;
+    for (const s of stops) await removeStop(s.id);
+    await del('trips', id);
+    showTrips();
+  });
+}
+
+async function addStop(tripId, stops) {
+  busy = true;
+  $('msg').textContent = 'Finding your location...';
+  let name = '';
+  try {
+    const c = (await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(ok, no, { enableHighAccuracy: true, timeout: 15000 }))).coords;
+    const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&zoom=14&accept-language=en&lat=${c.latitude}&lon=${c.longitude}`, { signal: AbortSignal.timeout(8000) });
+    const a = (await r.json()).address || {};
+    name = a.city || a.town || a.village || a.suburb || a.county || '';
+  } catch (e) {}
+  busy = false;
+  const typed = prompt('Place name', name);
+  if (typed === null) return showTrip(tripId);
+  const date = v => new Date(v).setHours(0, 0, 0, 0);
+  const first = stops.length ? Math.min(...stops.map(s => s.createdAt)) : Date.now();
+  const day = Math.round((date(Date.now()) - date(first)) / 86400000) + 1;
+  showStop(await put('stops', { tripId, name: typed.trim() || 'New stop', day, createdAt: Date.now() }));
+}
+
+function shrink(file) {
+  return new Promise((ok, no) => {
+    const i = new Image();
+    i.onload = () => {
+      const k = Math.min(1, 1600 / Math.max(i.width, i.height)), c = document.createElement('canvas');
+      c.width = i.width * k; c.height = i.height * k;
+      c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+      c.toBlob(b => b ? ok(b) : no(), 'image/jpeg', 0.85);
+    };
+    i.onerror = no;
+    i.src = URL.createObjectURL(file);
+  });
+}
+
+async function showStop(id) {
+  const s = (await all('stops')).find(x => x.id === id), photos = await photosOf(id);
+  screen(s.name, 'Day ' + s.day, '<button class="btn light" id="back">Back to trip</button><button class="btn light" id="ren">Change place name</button><button class="btn" id="add">Add photos from gallery</button>' +
+    `<p class="meta">${photos.length} photos in this stop</p><div class="grid">` +
+    photos.map(p => `<div><img src="${src(p)}"><button data-id="${p.id}">x</button></div>`).join('') +
+    '</div><button class="btn danger" id="del">Delete this stop</button>');
+  on('#back', () => showTrip(s.tripId));
+  on('#ren', async () => {
+    const name = (prompt('Place name', s.name) || '').trim();
+    if (name) { await put('stops', { ...s, name }); showStop(id); }
+  });
+  on('#add', () => {
+    $('pick').onchange = async () => {
+      busy = true;
+      let failed = 0, n = 0;
+      for (const f of $('pick').files) {
+        $('sub').textContent = 'Saving photo ' + ++n + '...';
+        try { await put('photos', { stopId: id, blob: await shrink(f), createdAt: Date.now() }); }
+        catch (e) { failed++; }
+      }
+      $('pick').value = '';
+      busy = false;
+      if (failed) alert(failed + ' photos could not be saved.');
+      showStop(id);
+    };
+    $('pick').click();
+  });
+  on('.grid button', async e => { if (confirm('Remove this photo?')) { await del('photos', +e.dataset.id); showStop(id); } });
+  on('#del', async () => { if (confirm('Delete this stop and its photos?')) { await removeStop(id); showTrip(s.tripId); } });
+}
+
+async function showReels() {
+  let h = '';
+  const info = {};
+  for (const t of await all('trips')) for (const s of await stopsOf(t.id)) {
+    const p = pick15(await photosOf(s.id));
+    if (!p.length) continue;
+    const tag = x => x.replace(/[^\p{L}\p{M}\p{N}]/gu, '');
+    info[s.id] = { s, p, caption: `Day ${s.day} at ${s.name} (${t.name})\n\n#${tag(t.name)} #${tag(s.name)} #TravelReels #TravelDiary` };
+    h += `<div class="card"><h3>${esc(s.name)}</h3><div class="meta">${p.length} photos, about ${p.length * 4} seconds</div>` +
+      `<div class="grid">${p.map(x => `<img src="${src(x)}">`).join('')}</div><div class="caption">${esc(info[s.id].caption)}</div>` +
+      `<button class="btn light" data-copy="${s.id}">Copy caption</button><button class="btn" data-make="${s.id}">Make reel video</button></div>`;
+  }
+  screen('Reel plans', 'One reel per place', h || '<p class="meta">Add stops and photos first.</p>');
+  on('[data-copy]', async b => {
+    try { await navigator.clipboard.writeText(info[b.dataset.copy].caption); b.textContent = 'Copied'; }
+    catch (e) { b.textContent = 'Press and hold the caption to copy'; }
+  });
+  on('[data-make]', b => makeReel(info[b.dataset.make], b));
+}
+
+async function makeReel({ s, p }, btn) {
+  if (!window.MediaRecorder) return alert('Please open the app in Chrome.');
+  busy = true;
+  try {
+    const images = [];
+    for (const x of p) { const i = new Image(); i.src = src(x); await i.decode(); images.push(i); }
+    const c = document.createElement('canvas');
+    c.width = 720; c.height = 1280;
+    const g = c.getContext('2d');
+    const type = ['video/mp4;codecs=avc1', 'video/mp4', 'video/webm'].find(m => MediaRecorder.isTypeSupported(m));
+    const rec = new MediaRecorder(c.captureStream(30), { mimeType: type, videoBitsPerSecond: 4000000 });
+    const chunks = [];
+    rec.ondataavailable = e => chunks.push(e.data);
+    const done = new Promise(ok => rec.onstop = ok);
+    rec.start();
+    for (const [n, img] of images.entries()) {
+      btn.textContent = `Making video ${n + 1} of ${images.length}...`;
+      const start = performance.now();
+      await new Promise(ok => (function frame() {
+        const t = (performance.now() - start) / 4000;
+        const k = Math.max(720 / img.width, 1280 / img.height) * (1 + 0.08 * Math.min(t, 1));
+        g.drawImage(img, (720 - img.width * k) / 2, (1280 - img.height * k) / 2, img.width * k, img.height * k);
+        t < 1 ? requestAnimationFrame(frame) : ok();
+      })());
+    }
+    rec.stop();
+    await done;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(chunks, { type }));
+    a.download = s.name.replace(/\W+/g, '_') + '_reel.' + (type.includes('mp4') ? 'mp4' : 'webm');
+    a.click();
+    btn.textContent = 'Saved to Downloads';
+  } catch (e) {
+    btn.textContent = 'Could not make the video. Tap to retry';
+  }
+  busy = false;
+}
+
+$('navTrips').onclick = () => busy || showTrips();
+$('navReels').onclick = () => busy || showReels();
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+open().then(showTrips);
+</script>
 </body>
 </html>
